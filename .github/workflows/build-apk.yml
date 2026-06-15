@@ -1,4 +1,4 @@
-name: 构建智能聊天助手 APK
+name: 构建手机助手工具箱 APK
 
 on:
   workflow_dispatch:
@@ -45,7 +45,7 @@ jobs:
               }
           }
           
-          rootProject.name = "ChatAgentNative"
+          rootProject.name = "PhoneHelperToolbox"
           include ":app"
           EOF_settings_gradle
 
@@ -63,15 +63,15 @@ jobs:
           }
           
           android {
-              namespace "com.trae.chatagent"
+              namespace "com.trae.phonehelper"
               compileSdk 35
           
               defaultConfig {
-                  applicationId "com.trae.chatagent"
+                  applicationId "com.trae.phonehelper"
                   minSdk 26
                   targetSdk 35
-                  versionCode 1
-                  versionName "1.0"
+                  versionCode 9
+                  versionName "1.4.4"
               }
           }
           EOF_app_build_gradle
@@ -81,17 +81,18 @@ jobs:
           <?xml version="1.0" encoding="utf-8"?>
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
               <uses-permission android:name="android.permission.INTERNET" />
-              <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+              <uses-permission android:name="android.permission.VIBRATE" />
           
               <application
                   android:allowBackup="true"
                   android:theme="@style/AppTheme"
-                  android:label="智能聊天助手"
+                  android:label="手机助手工具箱"
                   android:resizeableActivity="true"
                   android:supportsRtl="true">
                   <activity
                       android:name=".MainActivity"
-                      android:exported="true">
+                      android:exported="true"
+                      android:windowSoftInputMode="adjustResize">
                       <intent-filter>
                           <action android:name="android.intent.action.MAIN" />
                           <category android:name="android.intent.category.LAUNCHER" />
@@ -115,28 +116,35 @@ jobs:
           </resources>
           EOF_app_src_main_res_values_styles_xml
 
-          mkdir -p "$(dirname 'app/src/main/java/com/trae/chatagent/MainActivity.java')"
-          cat > 'app/src/main/java/com/trae/chatagent/MainActivity.java' <<'EOF_app_src_main_java_com_trae_chatagent_MainActivity_java'
-          package com.trae.chatagent;
+          mkdir -p "$(dirname 'app/src/main/java/com/trae/phonehelper/MainActivity.java')"
+          cat > 'app/src/main/java/com/trae/phonehelper/MainActivity.java' <<'EOF_app_src_main_java_com_trae_phonehelper_MainActivity_java'
+          package com.trae.phonehelper;
           
           import android.app.Activity;
+          import android.content.ClipData;
+          import android.content.ClipboardManager;
+          import android.content.Context;
+          import android.content.Intent;
           import android.content.SharedPreferences;
           import android.graphics.Color;
           import android.graphics.Typeface;
           import android.graphics.drawable.GradientDrawable;
+          import android.net.Uri;
           import android.os.Bundle;
           import android.os.Handler;
-          import android.os.Looper;
+          import android.os.SystemClock;
           import android.text.InputType;
+          import android.os.Vibrator;
           import android.view.Gravity;
           import android.view.View;
           import android.view.inputmethod.InputMethodManager;
-          import android.content.Context;
           import android.widget.Button;
+          import android.widget.CheckBox;
           import android.widget.EditText;
           import android.widget.LinearLayout;
           import android.widget.ScrollView;
           import android.widget.TextView;
+          import android.widget.Toast;
           
           import org.json.JSONArray;
           import org.json.JSONObject;
@@ -148,216 +156,1045 @@ jobs:
           import java.net.HttpURLConnection;
           import java.net.URL;
           import java.nio.charset.StandardCharsets;
+          import java.text.SimpleDateFormat;
+          import java.util.Date;
+          import java.util.Locale;
           
           public class MainActivity extends Activity {
-              private static final String PREF = "chat_agent_pref";
-              private final Handler mainHandler = new Handler(Looper.getMainLooper());
+              private static final String PREF = "phone_helper_pref";
+              private static final int PICK_TEXT_FILE = 3001;
+              private static final int CREATE_BACKUP_FILE = 3002;
+              private static final int PICK_BACKUP_FILE = 3003;
               private SharedPreferences pref;
+              private final Handler handler = new Handler();
           
-              private LinearLayout chatPage;
-              private LinearLayout settingsPage;
-              private LinearLayout messageList;
-              private ScrollView chatScroll;
-              private EditText input;
-              private EditText apiUrlInput;
-              private EditText apiKeyInput;
-              private EditText modelInput;
-              private EditText systemPromptInput;
-              private Button chatTab;
-              private Button settingsTab;
-              private TextView statusText;
-              private JSONArray messages = new JSONArray();
-              private boolean sending = false;
+              private LinearLayout homePage, splitPage, textPage, linkPage, timerPage, pomoPage, aiPage, aiSettingsPage, backupPage;
+              private LinearLayout splitResultList, savedTextList, linkList, aiMessageList;
+              private EditText longTextInput, splitSizeInput, titleInput, contentInput, linkTitleInput, linkUrlInput;
+              private EditText aiInput, apiUrlInput, apiKeyInput, modelInput, systemPromptInput;
+              private TextView statusText, timerDisplay, pomoDisplay, pomoStateText, pomoCountText;
+              private Button homeTab, splitTab, textTab, linkTab, timerTab, pomoTab, aiTab, aiSettingsTab, backupTab;
+              private Button stopwatchTab, countdownTab, timerStartPause, aiSendButton;
+              private CheckBox pomoLoopCheck;
+              private EditText timerMinuteInput, timerSecondInput, pomoFocusInput, pomoRestInput;
+          
+              private String timerMode = "stopwatch";
+              private boolean stopwatchRunning = false;
+              private long stopwatchElapsed = 0;
+              private long stopwatchStartedAt = 0;
+              private boolean countdownRunning = false;
+              private long countdownDuration = 5 * 60 * 1000L;
+              private long countdownElapsed = 0;
+              private long countdownStartedAt = 0;
+          
+              private boolean pomoRunning = false;
+              private boolean pomoFocus = true;
+              private long pomoDuration = 25 * 60 * 1000L;
+              private long pomoElapsed = 0;
+              private long pomoStartedAt = 0;
+          
+              private JSONArray aiMessages = new JSONArray();
+              private boolean aiSending = false;
+          
+              private final Runnable tick = new Runnable() {
+                  @Override
+                  public void run() {
+                      updateTimerDisplay();
+                      updatePomoDisplay();
+                      handler.postDelayed(this, 250);
+                  }
+              };
           
               @Override
               protected void onCreate(Bundle savedInstanceState) {
                   super.onCreate(savedInstanceState);
                   pref = getSharedPreferences(PREF, MODE_PRIVATE);
-                  loadMessages();
+                  ensureDefaults();
+                  restoreTimerState();
+                  restorePomoState();
+                  loadAiMessages();
                   buildUi();
-                  renderMessages();
+                  renderSavedTexts();
+                  renderLinks();
+                  handler.post(tick);
+              }
+          
+              @Override
+              protected void onPause() {
+                  super.onPause();
+                  saveTimerState();
+                  savePomoState();
+              }
+          
+              @Override
+              protected void onDestroy() {
+                  super.onDestroy();
+                  saveTimerState();
+                  savePomoState();
+                  handler.removeCallbacks(tick);
               }
           
               private void buildUi() {
-                  ScrollView rootScroll = new ScrollView(this);
-                  rootScroll.setFillViewport(true);
-                  rootScroll.setBackgroundColor(Color.rgb(7, 17, 31));
-          
+                  ScrollView scroll = new ScrollView(this);
+                  scroll.setFillViewport(true);
+                  scroll.setBackgroundColor(Color.rgb(7, 17, 31));
                   LinearLayout root = new LinearLayout(this);
                   root.setOrientation(LinearLayout.VERTICAL);
-                  root.setPadding(28, 36, 28, 28);
-                  rootScroll.addView(root);
+                  root.setPadding(24, 34, 24, 28);
+                  scroll.addView(root);
           
-                  TextView title = text("智能聊天助手", 32, Color.WHITE);
+                  TextView title = text("手机助手工具箱", 32, Color.WHITE);
                   title.setTypeface(Typeface.DEFAULT_BOLD);
                   title.setGravity(Gravity.CENTER_HORIZONTAL);
                   root.addView(title);
-          
-                  TextView subtitle = text("通用 OpenAI 兼容接口 · 自定义智能体", 14, Color.rgb(148, 163, 184));
+                  TextView subtitle = text("复制 · 快捷 · 计时 · 番茄钟 · AI", 14, Color.rgb(148, 163, 184));
                   subtitle.setGravity(Gravity.CENTER_HORIZONTAL);
                   root.addView(subtitle);
           
-                  LinearLayout tabs = row();
-                  chatTab = button("聊天");
-                  settingsTab = button("设置");
-                  tabs.addView(chatTab, weight());
-                  tabs.addView(settingsTab, weight());
-                  root.addView(tabs);
+                  LinearLayout tabs1 = row();
+                  homeTab = button("首页");
+                  splitTab = button("复制");
+                  textTab = button("文本");
+                  tabs1.addView(homeTab, weight());
+                  tabs1.addView(splitTab, weight());
+                  tabs1.addView(textTab, weight());
+                  root.addView(tabs1);
           
-                  chatPage = page();
-                  settingsPage = page();
-                  root.addView(chatPage);
-                  root.addView(settingsPage);
+                  LinearLayout tabs2 = row();
+                  linkTab = button("链接");
+                  timerTab = button("计时器");
+                  pomoTab = button("番茄钟");
+                  tabs2.addView(linkTab, weight());
+                  tabs2.addView(timerTab, weight());
+                  tabs2.addView(pomoTab, weight());
+                  root.addView(tabs2);
           
-                  buildChatPage();
-                  buildSettingsPage();
+                  LinearLayout tabs3 = row();
+                  aiTab = button("AI聊天");
+                  aiSettingsTab = button("AI设置");
+                  backupTab = button("备份");
+                  tabs3.addView(aiTab, weight());
+                  tabs3.addView(aiSettingsTab, weight());
+                  tabs3.addView(backupTab, weight());
+                  root.addView(tabs3);
           
-                  chatTab.setOnClickListener(v -> showPage("chat"));
-                  settingsTab.setOnClickListener(v -> showPage("settings"));
-                  setContentView(rootScroll);
-                  showPage("chat");
+                  statusText = text("准备就绪", 14, Color.rgb(52, 211, 153));
+                  root.addView(statusText);
+          
+                  homePage = page();
+                  splitPage = page();
+                  textPage = page();
+                  linkPage = page();
+                  timerPage = page();
+                  pomoPage = page();
+                  aiPage = page();
+                  aiSettingsPage = page();
+                  backupPage = page();
+                  root.addView(homePage);
+                  root.addView(splitPage);
+                  root.addView(textPage);
+                  root.addView(linkPage);
+                  root.addView(timerPage);
+                  root.addView(pomoPage);
+                  root.addView(aiPage);
+                  root.addView(aiSettingsPage);
+                  root.addView(backupPage);
+          
+                  buildHomePage();
+                  buildSplitPage();
+                  buildTextPage();
+                  buildLinkPage();
+                  buildTimerPage();
+                  buildPomoPage();
+                  buildAiPage();
+                  buildAiSettingsPage();
+                  buildBackupPage();
+          
+                  homeTab.setOnClickListener(v -> showPage("home"));
+                  splitTab.setOnClickListener(v -> showPage("split"));
+                  textTab.setOnClickListener(v -> showPage("text"));
+                  linkTab.setOnClickListener(v -> showPage("link"));
+                  timerTab.setOnClickListener(v -> showPage("timer"));
+                  pomoTab.setOnClickListener(v -> showPage("pomo"));
+                  aiTab.setOnClickListener(v -> showPage("ai"));
+                  aiSettingsTab.setOnClickListener(v -> showPage("aiSettings"));
+                  backupTab.setOnClickListener(v -> showPage("backup"));
+          
+                  setContentView(scroll);
+                  showPage("home");
               }
           
-              private void buildChatPage() {
-                  statusText = text("准备就绪", 14, Color.rgb(52, 211, 153));
-                  chatPage.addView(statusText);
+              private void buildHomePage() {
+                  homePage.addView(sectionTitle("功能目录"));
+                  homePage.addView(infoCard("这是你的手机操作增强工具箱。常用复制、网址打开、计时、番茄钟和 AI 都放在这里。"));
+                  homePage.addView(sectionTitle("常用工具"));
+                  homePage.addView(homeButton("分段复制", "把长代码、长提示词、工作流自动拆成多段复制", "split"));
+                  homePage.addView(homeButton("常用文本", "保存 API 地址、模型名、提交信息等常用内容", "text"));
+                  homePage.addView(homeButton("快捷打开", "一键打开 GitHub、OpenRouter 等常用网页", "link"));
+                  homePage.addView(homeButton("数据备份", "导出或导入常用文本和快捷链接", "backup"));
+                  homePage.addView(sectionTitle("学习工具"));
+                  homePage.addView(homeButton("计时器", "正计时、倒计时和快速倒计时", "timer"));
+                  homePage.addView(homeButton("番茄钟", "专注 25 分钟，休息 5 分钟，记录今日完成数", "pomo"));
+                  homePage.addView(sectionTitle("AI工具"));
+                  homePage.addView(homeButton("AI聊天", "接入 OpenAI 兼容接口，支持 openrouter/free", "ai"));
+                  homePage.addView(homeButton("AI设置", "填写 API 地址、API Key、模型名和智能体设定", "aiSettings"));
+              }
           
-                  chatScroll = new ScrollView(this);
-                  messageList = new LinearLayout(this);
-                  messageList.setOrientation(LinearLayout.VERTICAL);
-                  chatScroll.addView(messageList);
-                  chatPage.addView(chatScroll, new LinearLayout.LayoutParams(
-                          LinearLayout.LayoutParams.MATCH_PARENT,
-                          0,
-                          1
-                  ));
+              private View homeButton(String title, String desc, String pageName) {
+                  LinearLayout card = card();
+                  TextView t = text(title, 20, Color.WHITE);
+                  t.setTypeface(Typeface.DEFAULT_BOLD);
+                  card.addView(t);
+                  card.addView(text(desc, 14, Color.LTGRAY));
+                  Button open = button("打开 " + title);
+                  open.setOnClickListener(v -> showPage(pageName));
+                  card.addView(open);
+                  return card;
+              }
           
-                  input = inputBox("输入你想说的话");
-                  input.setMinLines(2);
-                  input.setMaxLines(5);
-                  chatPage.addView(input);
-          
+              private void buildSplitPage() {
+                  splitPage.addView(sectionTitle("长文本分段复制"));
+                  splitPage.addView(infoCard("把很长的代码、工作流、提示词粘到这里，App 会自动分段，每段都有复制按钮。"));
+                  longTextInput = inputBox("粘贴长文本");
+                  longTextInput.setMinLines(8);
+                  longTextInput.setGravity(Gravity.TOP);
+                  splitPage.addView(longTextInput);
+                  splitSizeInput = inputBox("每段最大字数，默认 3000");
+                  splitSizeInput.setText("3000");
+                  splitSizeInput.setSingleLine(true);
+                  splitPage.addView(labelWrap("分段长度", splitSizeInput));
                   LinearLayout actions = row();
-                  Button send = button("发送");
+                  Button importFile = button("从文件导入");
+                  Button generate = button("生成分段");
                   Button clear = button("清空");
-                  actions.addView(send, weight());
+                  actions.addView(importFile, weight());
+                  actions.addView(generate, weight());
                   actions.addView(clear, weight());
-                  chatPage.addView(actions);
-          
-                  send.setOnClickListener(v -> sendMessage());
+                  splitPage.addView(actions);
+                  splitResultList = new LinearLayout(this);
+                  splitResultList.setOrientation(LinearLayout.VERTICAL);
+                  splitPage.addView(splitResultList);
+                  importFile.setOnClickListener(v -> chooseTextFile());
+                  generate.setOnClickListener(v -> generateChunks());
                   clear.setOnClickListener(v -> {
-                      messages = new JSONArray();
-                      saveMessages();
-                      renderMessages();
-                      statusText.setText("对话已清空");
+                      longTextInput.setText("");
+                      splitResultList.removeAllViews();
+                      statusText.setText("已清空");
                   });
               }
           
-              private void buildSettingsPage() {
-                  settingsPage.addView(sectionTitle("模型接口"));
+              private void buildTextPage() {
+                  textPage.addView(sectionTitle("常用文本"));
+                  textPage.addView(infoCard("保存常用路径、API 地址、模型名、提交信息。以后点一下就能复制。"));
+                  titleInput = inputBox("标题，例如 OpenRouter API 地址");
+                  titleInput.setSingleLine(true);
+                  contentInput = inputBox("内容");
+                  contentInput.setMinLines(3);
+                  contentInput.setGravity(Gravity.TOP);
+                  textPage.addView(labelWrap("标题", titleInput));
+                  textPage.addView(labelWrap("内容", contentInput));
+                  Button add = button("添加常用文本");
+                  textPage.addView(add);
+                  savedTextList = new LinearLayout(this);
+                  savedTextList.setOrientation(LinearLayout.VERTICAL);
+                  textPage.addView(savedTextList);
+                  add.setOnClickListener(v -> addSavedText());
+              }
+          
+              private void buildLinkPage() {
+                  linkPage.addView(sectionTitle("快捷打开"));
+                  linkPage.addView(infoCard("保存常用网站，一键打开 GitHub、OpenRouter、Actions 等页面。"));
+                  linkTitleInput = inputBox("标题，例如 GitHub");
+                  linkTitleInput.setSingleLine(true);
+                  linkUrlInput = inputBox("网址，例如 https://github.com");
+                  linkUrlInput.setSingleLine(true);
+                  linkPage.addView(labelWrap("标题", linkTitleInput));
+                  linkPage.addView(labelWrap("网址", linkUrlInput));
+                  Button add = button("添加快捷链接");
+                  linkPage.addView(add);
+                  linkList = new LinearLayout(this);
+                  linkList.setOrientation(LinearLayout.VERTICAL);
+                  linkPage.addView(linkList);
+                  add.setOnClickListener(v -> addLink());
+              }
+          
+              private void buildTimerPage() {
+                  timerPage.addView(sectionTitle("计时器"));
+                  timerPage.addView(infoCard("包含正计时、倒计时和快速倒计时。适合临时计时，不替代闹钟。"));
+                  LinearLayout modeRow = row();
+                  stopwatchTab = button("正计时");
+                  countdownTab = button("倒计时");
+                  modeRow.addView(stopwatchTab, weight());
+                  modeRow.addView(countdownTab, weight());
+                  timerPage.addView(modeRow);
+                  timerDisplay = text("00:00.0", 56, Color.WHITE);
+                  timerDisplay.setGravity(Gravity.CENTER);
+                  timerDisplay.setPadding(0, 28, 0, 20);
+                  timerPage.addView(timerDisplay);
+                  LinearLayout edit = row();
+                  timerMinuteInput = inputBox("分钟");
+                  timerMinuteInput.setText("5");
+                  timerMinuteInput.setSingleLine(true);
+                  timerSecondInput = inputBox("秒");
+                  timerSecondInput.setText("0");
+                  timerSecondInput.setSingleLine(true);
+                  edit.addView(labelWrap("分钟", timerMinuteInput), weight());
+                  edit.addView(labelWrap("秒", timerSecondInput), weight());
+                  timerPage.addView(edit);
+                  Button set = button("设定倒计时");
+                  timerPage.addView(set);
+                  LinearLayout controls = row();
+                  timerStartPause = button("开始");
+                  Button reset = button("重置");
+                  controls.addView(timerStartPause, weight());
+                  controls.addView(reset, weight());
+                  timerPage.addView(controls);
+                  LinearLayout quick1 = row();
+                  quick1.addView(quickTimerButton("1 分钟", 1), weight());
+                  quick1.addView(quickTimerButton("3 分钟", 3), weight());
+                  timerPage.addView(quick1);
+                  LinearLayout quick2 = row();
+                  quick2.addView(quickTimerButton("5 分钟", 5), weight());
+                  quick2.addView(quickTimerButton("10 分钟", 10), weight());
+                  timerPage.addView(quick2);
+                  stopwatchTab.setOnClickListener(v -> {
+                      timerMode = "stopwatch";
+                      updateTimerDisplay();
+                      saveTimerState();
+                  });
+                  countdownTab.setOnClickListener(v -> {
+                      timerMode = "countdown";
+                      updateTimerDisplay();
+                      saveTimerState();
+                  });
+                  set.setOnClickListener(v -> setCountdownFromInput());
+                  timerStartPause.setOnClickListener(v -> toggleTimer());
+                  reset.setOnClickListener(v -> resetTimer());
+              }
+          
+              private void buildPomoPage() {
+                  pomoPage.addView(sectionTitle("番茄钟"));
+                  pomoPage.addView(infoCard("默认专注 25 分钟、休息 5 分钟。适合学习节奏管理。"));
+                  pomoStateText = text("准备开始专注", 18, Color.rgb(125, 211, 252));
+                  pomoStateText.setGravity(Gravity.CENTER);
+                  pomoPage.addView(pomoStateText);
+                  pomoDisplay = text("25:00", 60, Color.WHITE);
+                  pomoDisplay.setGravity(Gravity.CENTER);
+                  pomoPage.addView(pomoDisplay);
+                  pomoCountText = text("今日完成 0 个番茄", 16, Color.rgb(52, 211, 153));
+                  pomoCountText.setGravity(Gravity.CENTER);
+                  pomoPage.addView(pomoCountText);
+                  pomoLoopCheck = new CheckBox(this);
+                  pomoLoopCheck.setText("休息结束后自动进入下一轮专注");
+                  pomoLoopCheck.setTextColor(Color.WHITE);
+                  pomoLoopCheck.setTextSize(16);
+                  pomoLoopCheck.setChecked(pref.getBoolean("pomoLoop", true));
+                  pomoPage.addView(pomoLoopCheck);
+                  LinearLayout edit = row();
+                  pomoFocusInput = inputBox("专注分钟");
+                  pomoFocusInput.setText("25");
+                  pomoFocusInput.setSingleLine(true);
+                  pomoRestInput = inputBox("休息分钟");
+                  pomoRestInput.setText("5");
+                  pomoRestInput.setSingleLine(true);
+                  edit.addView(labelWrap("专注", pomoFocusInput), weight());
+                  edit.addView(labelWrap("休息", pomoRestInput), weight());
+                  pomoPage.addView(edit);
+                  Button apply = button("应用番茄钟设置");
+                  pomoPage.addView(apply);
+                  LinearLayout controls = row();
+                  Button startPause = button("开始/暂停");
+                  Button reset = button("重置");
+                  Button done = button("完成一个");
+                  controls.addView(startPause, weight());
+                  controls.addView(reset, weight());
+                  controls.addView(done, weight());
+                  pomoPage.addView(controls);
+                  apply.setOnClickListener(v -> applyPomoSettings());
+                  startPause.setOnClickListener(v -> togglePomo());
+                  reset.setOnClickListener(v -> resetPomo());
+                  done.setOnClickListener(v -> finishOnePomo());
+                  pomoLoopCheck.setOnCheckedChangeListener((buttonView, isChecked) -> {
+                      pref.edit().putBoolean("pomoLoop", isChecked).apply();
+                      statusText.setText(isChecked ? "休息结束后会自动进入下一轮专注" : "休息结束后会暂停，等待手动开始");
+                  });
+                  updatePomoDisplay();
+              }
+          
+              private void buildAiPage() {
+                  aiPage.addView(sectionTitle("AI聊天"));
+                  aiPage.addView(infoCard("这里使用 OpenAI 兼容接口。首次使用请先进入 AI设置，填写 API Key。"));
+                  aiMessageList = new LinearLayout(this);
+                  aiMessageList.setOrientation(LinearLayout.VERTICAL);
+                  aiPage.addView(aiMessageList);
+          
+                  aiInput = inputBox("输入你想问 AI 的内容");
+                  aiInput.setMinLines(2);
+                  aiInput.setMaxLines(5);
+                  aiPage.addView(aiInput);
+          
+                  LinearLayout actions = row();
+                  aiSendButton = button("发送");
+                  Button clear = button("清空");
+                  actions.addView(aiSendButton, weight());
+                  actions.addView(clear, weight());
+                  aiPage.addView(actions);
+          
+                  aiSendButton.setOnClickListener(v -> sendAiMessage());
+                  clear.setOnClickListener(v -> {
+                      aiMessages = new JSONArray();
+                      saveAiMessages();
+                      renderAiMessages();
+                      statusText.setText("AI 对话已清空");
+                  });
+                  renderAiMessages();
+              }
+          
+              private void buildAiSettingsPage() {
+                  aiSettingsPage.addView(sectionTitle("AI设置"));
+                  aiSettingsPage.addView(infoCard("API Key 只保存在本机，不会写进 GitHub。推荐模型名保持 openrouter/free。"));
           
                   apiUrlInput = inputBox("API 地址");
-                  apiUrlInput.setText(pref.getString("apiUrl", "https://api.deepseek.com/v1/chat/completions"));
-                  settingsPage.addView(labelWrap("API 地址", apiUrlInput));
+                  apiUrlInput.setText(pref.getString("aiApiUrl", "https://openrouter.ai/api/v1/chat/completions"));
+                  aiSettingsPage.addView(labelWrap("API 地址", apiUrlInput));
           
                   apiKeyInput = inputBox("API Key");
                   apiKeyInput.setSingleLine(true);
                   apiKeyInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
-                  apiKeyInput.setText(pref.getString("apiKey", ""));
-                  settingsPage.addView(labelWrap("API Key", apiKeyInput));
+                  apiKeyInput.setText(pref.getString("aiApiKey", ""));
+                  aiSettingsPage.addView(labelWrap("API Key", apiKeyInput));
           
                   modelInput = inputBox("模型名");
                   modelInput.setSingleLine(true);
-                  modelInput.setText(pref.getString("model", "deepseek-chat"));
-                  settingsPage.addView(labelWrap("模型名", modelInput));
+                  modelInput.setText(pref.getString("aiModel", "openrouter/free"));
+                  aiSettingsPage.addView(labelWrap("模型名", modelInput));
           
                   systemPromptInput = inputBox("智能体设定");
                   systemPromptInput.setMinLines(4);
-                  systemPromptInput.setText(pref.getString("systemPrompt", "你是一个耐心、有逻辑、说中文的智能助手。回答要清晰、实用、不过度啰嗦。"));
-                  settingsPage.addView(labelWrap("智能体设定", systemPromptInput));
+                  systemPromptInput.setText(pref.getString("aiSystemPrompt", "你是一个耐心、有逻辑、说中文的智能助手。回答要清晰、实用、不过度啰嗦。"));
+                  aiSettingsPage.addView(labelWrap("智能体设定", systemPromptInput));
           
                   LinearLayout actions = row();
                   Button save = button("保存设置");
                   Button test = button("测试连接");
+                  Button defaults = button("默认配置");
                   actions.addView(save, weight());
                   actions.addView(test, weight());
-                  settingsPage.addView(actions);
-          
-                  settingsPage.addView(sectionTitle("找 API 的方法"));
-                  settingsPage.addView(infoCard("优先找写着“OpenAI 兼容接口”的平台。你需要三样东西：API 地址、API Key、模型名。DeepSeek 可先用默认地址和模型名，自己填 Key。"));
-                  settingsPage.addView(infoCard("API Key 不要发给别人，也不要放到 GitHub。这个 App 会把 Key 只保存在你的手机本地。"));
+                  actions.addView(defaults, weight());
+                  aiSettingsPage.addView(actions);
           
                   save.setOnClickListener(v -> {
-                      saveSettings();
-                      statusText.setText("设置已保存");
-                      showPage("chat");
+                      saveAiSettings();
+                      statusText.setText("AI 设置已保存");
+                      showPage("ai");
                   });
                   test.setOnClickListener(v -> {
-                      saveSettings();
-                      testConnection();
+                      saveAiSettings();
+                      testAiConnection();
                   });
+                  defaults.setOnClickListener(v -> fillDefaultAiSettings());
               }
           
-              private void showPage(String page) {
-                  chatPage.setVisibility("chat".equals(page) ? View.VISIBLE : View.GONE);
-                  settingsPage.setVisibility("settings".equals(page) ? View.VISIBLE : View.GONE);
-                  chatTab.setAlpha("chat".equals(page) ? 1f : 0.55f);
-                  settingsTab.setAlpha("settings".equals(page) ? 1f : 0.55f);
+              private void buildBackupPage() {
+                  backupPage.addView(sectionTitle("数据备份"));
+                  backupPage.addView(infoCard("导出和导入常用文本、快捷链接。不会导出 AI Key，避免密钥泄露。"));
+                  LinearLayout actions = row();
+                  Button export = button("导出备份");
+                  Button importBackup = button("导入备份");
+                  actions.addView(export, weight());
+                  actions.addView(importBackup, weight());
+                  backupPage.addView(actions);
+                  backupPage.addView(infoCard("导出的文件是 JSON 文本。换手机、重装 App 或误删内容时，可以用它恢复常用文本和快捷链接。"));
+                  export.setOnClickListener(v -> createBackupFile());
+                  importBackup.setOnClickListener(v -> chooseBackupFile());
               }
           
-              private void sendMessage() {
-                  String text = input.getText().toString().trim();
-                  if (text.isEmpty() || sending) return;
-                  if (pref.getString("apiKey", "").trim().isEmpty()) {
-                      statusText.setText("请先在设置页填写 API Key");
-                      showPage("settings");
+              private void chooseTextFile() {
+                  Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                  intent.addCategory(Intent.CATEGORY_OPENABLE);
+                  intent.setType("*/*");
+                  String[] mimeTypes = new String[]{
+                          "text/*",
+                          "application/json",
+                          "application/xml",
+                          "application/x-yaml",
+                          "application/octet-stream"
+                  };
+                  intent.putExtra(Intent.EXTRA_MIME_TYPES, mimeTypes);
+                  startActivityForResult(intent, PICK_TEXT_FILE);
+              }
+          
+              private void createBackupFile() {
+                  Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+                  intent.addCategory(Intent.CATEGORY_OPENABLE);
+                  intent.setType("application/json");
+                  intent.putExtra(Intent.EXTRA_TITLE, "phone-helper-backup.json");
+                  startActivityForResult(intent, CREATE_BACKUP_FILE);
+              }
+          
+              private void chooseBackupFile() {
+                  Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                  intent.addCategory(Intent.CATEGORY_OPENABLE);
+                  intent.setType("*/*");
+                  String[] mimeTypes = new String[]{"application/json", "text/*", "application/octet-stream"};
+                  intent.putExtra(Intent.EXTRA_MIME_TYPES, mimeTypes);
+                  startActivityForResult(intent, PICK_BACKUP_FILE);
+              }
+          
+              @Override
+              protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+                  super.onActivityResult(requestCode, resultCode, data);
+                  if (requestCode == PICK_TEXT_FILE && resultCode == RESULT_OK && data != null && data.getData() != null) {
+                      importTextFile(data.getData());
+                  } else if (requestCode == CREATE_BACKUP_FILE && resultCode == RESULT_OK && data != null && data.getData() != null) {
+                      exportBackup(data.getData());
+                  } else if (requestCode == PICK_BACKUP_FILE && resultCode == RESULT_OK && data != null && data.getData() != null) {
+                      importBackup(data.getData());
+                  }
+              }
+          
+              private void importTextFile(Uri uri) {
+                  try {
+                      getContentResolver().takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                  } catch (Exception ignored) {
+                  }
+                  try (InputStream inputStream = getContentResolver().openInputStream(uri)) {
+                      if (inputStream == null) {
+                          toast("无法读取这个文件");
+                          return;
+                      }
+                      String content = readAll(inputStream);
+                      longTextInput.setText(content);
+                      splitResultList.removeAllViews();
+                      statusText.setText("已导入文件，共 " + content.length() + " 字");
+                      toast("导入成功");
+                      showPage("split");
+                  } catch (Exception e) {
+                      statusText.setText("导入失败：" + shortError(e.getMessage()));
+                      toast("导入失败");
+                  }
+              }
+          
+              private void exportBackup(Uri uri) {
+                  try (OutputStream outputStream = getContentResolver().openOutputStream(uri)) {
+                      if (outputStream == null) {
+                          toast("无法创建备份文件");
+                          return;
+                      }
+                      JSONObject backup = new JSONObject();
+                      backup.put("version", 1);
+                      backup.put("texts", loadArray("texts"));
+                      backup.put("links", loadArray("links"));
+                      outputStream.write(backup.toString(2).getBytes(StandardCharsets.UTF_8));
+                      statusText.setText("备份已导出");
+                      toast("导出成功");
+                  } catch (Exception e) {
+                      statusText.setText("导出失败：" + shortError(e.getMessage()));
+                      toast("导出失败");
+                  }
+              }
+          
+              private void importBackup(Uri uri) {
+                  try (InputStream inputStream = getContentResolver().openInputStream(uri)) {
+                      if (inputStream == null) {
+                          toast("无法读取备份文件");
+                          return;
+                      }
+                      JSONObject backup = new JSONObject(readAll(inputStream));
+                      JSONArray texts = backup.optJSONArray("texts");
+                      JSONArray links = backup.optJSONArray("links");
+                      if (texts == null && links == null) {
+                          toast("这不是有效的备份文件");
+                          return;
+                      }
+                      if (texts != null) saveArray("texts", texts);
+                      if (links != null) saveArray("links", links);
+                      renderSavedTexts();
+                      renderLinks();
+                      statusText.setText("备份已导入");
+                      toast("导入成功");
+                  } catch (Exception e) {
+                      statusText.setText("导入失败：" + shortError(e.getMessage()));
+                      toast("导入失败");
+                  }
+              }
+          
+              private void generateChunks() {
+                  String source = longTextInput.getText().toString();
+                  if (source.trim().isEmpty()) {
+                      toast("请先粘贴长文本");
                       return;
                   }
-                  appendMessage("user", text);
-                  input.setText("");
+                  int size = parseInt(splitSizeInput.getText().toString(), 3000);
+                  size = Math.max(500, Math.min(10000, size));
+                  splitSizeInput.setText(String.valueOf(size));
+                  splitResultList.removeAllViews();
+                  int count = 0;
+                  for (int start = 0; start < source.length(); start += size) {
+                      int end = Math.min(source.length(), start + size);
+                      String chunk = source.substring(start, end);
+                      count++;
+                      splitResultList.addView(chunkCard(count, chunk));
+                  }
                   hideKeyboard();
-                  callModel(false);
+                  statusText.setText("已生成 " + count + " 段");
               }
           
-              private void testConnection() {
-                  if (pref.getString("apiKey", "").trim().isEmpty()) {
-                      statusText.setText("请先填写 API Key");
-                      showPage("chat");
+              private View chunkCard(int index, String chunk) {
+                  LinearLayout card = card();
+                  TextView title = text(String.format("第 %02d 段 · %d 字", index, chunk.length()), 18, Color.WHITE);
+                  title.setTypeface(Typeface.DEFAULT_BOLD);
+                  card.addView(title);
+                  card.addView(text(preview(chunk), 14, Color.LTGRAY));
+                  Button copy = button("复制第 " + String.format("%02d", index) + " 段");
+                  copy.setOnClickListener(v -> copyText("第 " + index + " 段", chunk));
+                  card.addView(copy);
+                  return card;
+              }
+          
+              private void addSavedText() {
+                  String title = titleInput.getText().toString().trim();
+                  String content = contentInput.getText().toString();
+                  if (title.isEmpty() || content.trim().isEmpty()) {
+                      toast("标题和内容都要填写");
                       return;
                   }
-                  appendMessage("user", "请用一句话回复：连接测试成功。");
-                  callModel(true);
-                  showPage("chat");
+                  JSONArray array = loadArray("texts");
+                  try {
+                      JSONObject obj = new JSONObject();
+                      obj.put("title", title);
+                      obj.put("content", content);
+                      array.put(obj);
+                      saveArray("texts", array);
+                  } catch (Exception ignored) {}
+                  titleInput.setText("");
+                  contentInput.setText("");
+                  renderSavedTexts();
+                  hideKeyboard();
+                  statusText.setText("已添加常用文本");
               }
           
-              private void callModel(boolean testMode) {
-                  sending = true;
-                  statusText.setText(testMode ? "正在测试连接..." : "正在思考...");
-                  renderMessages();
+              private void renderSavedTexts() {
+                  if (savedTextList == null) return;
+                  savedTextList.removeAllViews();
+                  JSONArray array = loadArray("texts");
+                  for (int i = 0; i < array.length(); i++) {
+                      try {
+                          JSONObject obj = array.getJSONObject(i);
+                          savedTextList.addView(savedTextCard(i, obj.optString("title"), obj.optString("content")));
+                      } catch (Exception ignored) {}
+                  }
+              }
           
+              private View savedTextCard(int index, String title, String content) {
+                  LinearLayout card = card();
+                  TextView titleView = text(title, 18, Color.WHITE);
+                  titleView.setTypeface(Typeface.DEFAULT_BOLD);
+                  card.addView(titleView);
+                  card.addView(text(preview(content), 14, Color.LTGRAY));
+                  LinearLayout actions = row();
+                  Button copy = button("复制");
+                  Button delete = button("删除");
+                  copy.setOnClickListener(v -> copyText(title, content));
+                  delete.setOnClickListener(v -> {
+                      removeItem("texts", index);
+                      renderSavedTexts();
+                      statusText.setText("已删除常用文本");
+                  });
+                  actions.addView(copy, weight());
+                  actions.addView(delete, weight());
+                  card.addView(actions);
+                  return card;
+              }
+          
+              private void addLink() {
+                  String title = linkTitleInput.getText().toString().trim();
+                  String url = linkUrlInput.getText().toString().trim();
+                  if (title.isEmpty() || url.isEmpty()) {
+                      toast("标题和网址都要填写");
+                      return;
+                  }
+                  if (!url.startsWith("http://") && !url.startsWith("https://")) url = "https://" + url;
+                  JSONArray array = loadArray("links");
+                  try {
+                      JSONObject obj = new JSONObject();
+                      obj.put("title", title);
+                      obj.put("url", url);
+                      array.put(obj);
+                      saveArray("links", array);
+                  } catch (Exception ignored) {}
+                  linkTitleInput.setText("");
+                  linkUrlInput.setText("");
+                  renderLinks();
+                  hideKeyboard();
+                  statusText.setText("已添加快捷链接");
+              }
+          
+              private void renderLinks() {
+                  if (linkList == null) return;
+                  linkList.removeAllViews();
+                  JSONArray array = loadArray("links");
+                  for (int i = 0; i < array.length(); i++) {
+                      try {
+                          JSONObject obj = array.getJSONObject(i);
+                          linkList.addView(linkCard(i, obj.optString("title"), obj.optString("url")));
+                      } catch (Exception ignored) {}
+                  }
+              }
+          
+              private View linkCard(int index, String title, String url) {
+                  LinearLayout card = card();
+                  TextView titleView = text(title, 18, Color.WHITE);
+                  titleView.setTypeface(Typeface.DEFAULT_BOLD);
+                  card.addView(titleView);
+                  card.addView(text(url, 13, Color.LTGRAY));
+                  LinearLayout actions = row();
+                  Button open = button("打开");
+                  Button copy = button("复制网址");
+                  Button delete = button("删除");
+                  open.setOnClickListener(v -> openUrl(url));
+                  copy.setOnClickListener(v -> copyText(title + "网址", url));
+                  delete.setOnClickListener(v -> {
+                      removeItem("links", index);
+                      renderLinks();
+                      statusText.setText("已删除快捷链接");
+                  });
+                  actions.addView(open, weight());
+                  actions.addView(copy, weight());
+                  actions.addView(delete, weight());
+                  card.addView(actions);
+                  return card;
+              }
+          
+              private Button quickTimerButton(String label, int minutes) {
+                  Button b = button(label);
+                  b.setOnClickListener(v -> {
+                      timerMode = "countdown";
+                      countdownDuration = minutes * 60 * 1000L;
+                      countdownElapsed = 0;
+                      countdownRunning = false;
+                      updateTimerDisplay();
+                      saveTimerState();
+                  });
+                  return b;
+              }
+          
+              private void setCountdownFromInput() {
+                  int minutes = parseInt(timerMinuteInput.getText().toString(), 5);
+                  int seconds = Math.max(0, Math.min(59, parseInt(timerSecondInput.getText().toString(), 0)));
+                  countdownDuration = Math.max(1000L, (minutes * 60L + seconds) * 1000L);
+                  countdownElapsed = 0;
+                  countdownRunning = false;
+                  timerMode = "countdown";
+                  updateTimerDisplay();
+                  saveTimerState();
+              }
+          
+              private void toggleTimer() {
+                  if ("stopwatch".equals(timerMode)) {
+                      if (stopwatchRunning) {
+                          stopwatchElapsed = getStopwatchElapsed();
+                          stopwatchRunning = false;
+                      } else {
+                          stopwatchRunning = true;
+                          stopwatchStartedAt = SystemClock.elapsedRealtime();
+                      }
+                  } else {
+                      if (countdownRunning) {
+                          countdownElapsed = getCountdownElapsed();
+                          countdownRunning = false;
+                      } else {
+                          if (getCountdownRemaining() <= 0) countdownElapsed = 0;
+                          countdownRunning = true;
+                          countdownStartedAt = SystemClock.elapsedRealtime();
+                      }
+                  }
+                  updateTimerDisplay();
+                  saveTimerState();
+              }
+          
+              private void resetTimer() {
+                  if ("stopwatch".equals(timerMode)) {
+                      stopwatchRunning = false;
+                      stopwatchElapsed = 0;
+                  } else {
+                      countdownRunning = false;
+                      countdownElapsed = 0;
+                  }
+                  updateTimerDisplay();
+                  saveTimerState();
+              }
+          
+              private long getStopwatchElapsed() {
+                  return stopwatchRunning ? stopwatchElapsed + SystemClock.elapsedRealtime() - stopwatchStartedAt : stopwatchElapsed;
+              }
+          
+              private long getCountdownElapsed() {
+                  return countdownRunning ? Math.min(countdownDuration, countdownElapsed + SystemClock.elapsedRealtime() - countdownStartedAt) : countdownElapsed;
+              }
+          
+              private long getCountdownRemaining() {
+                  return Math.max(0, countdownDuration - getCountdownElapsed());
+              }
+          
+              private void updateTimerDisplay() {
+                  if (timerDisplay == null) return;
+                  if (countdownRunning && getCountdownRemaining() <= 0) {
+                      countdownRunning = false;
+                      countdownElapsed = countdownDuration;
+                      buzz();
+                      statusText.setText("倒计时结束");
+                  }
+                  boolean stopwatch = "stopwatch".equals(timerMode);
+                  stopwatchTab.setAlpha(stopwatch ? 1f : 0.55f);
+                  countdownTab.setAlpha(stopwatch ? 0.55f : 1f);
+                  if (stopwatch) {
+                      timerDisplay.setText(formatTenths(getStopwatchElapsed()));
+                      timerStartPause.setText(stopwatchRunning ? "暂停" : getStopwatchElapsed() > 0 ? "继续" : "开始");
+                  } else {
+                      timerDisplay.setText(formatTenths(getCountdownRemaining()));
+                      timerStartPause.setText(countdownRunning ? "暂停" : getCountdownElapsed() > 0 && getCountdownRemaining() > 0 ? "继续" : "开始");
+                  }
+              }
+          
+              private void applyPomoSettings() {
+                  int focusMin = Math.max(1, Math.min(180, parseInt(pomoFocusInput.getText().toString(), 25)));
+                  int restMin = Math.max(1, Math.min(60, parseInt(pomoRestInput.getText().toString(), 5)));
+                  pref.edit()
+                          .putInt("pomoFocusMin", focusMin)
+                          .putInt("pomoRestMin", restMin)
+                          .putBoolean("pomoLoop", pomoLoopCheck == null || pomoLoopCheck.isChecked())
+                          .apply();
+                  pomoFocus = true;
+                  pomoRunning = false;
+                  pomoDuration = focusMin * 60 * 1000L;
+                  pomoElapsed = 0;
+                  updatePomoDisplay();
+                  statusText.setText("番茄钟设置已应用");
+              }
+          
+              private void togglePomo() {
+                  if (pomoRunning) {
+                      pomoElapsed = getPomoElapsed();
+                      pomoRunning = false;
+                  } else {
+                      if (getPomoRemaining() <= 0) pomoElapsed = 0;
+                      pomoRunning = true;
+                      pomoStartedAt = SystemClock.elapsedRealtime();
+                  }
+                  updatePomoDisplay();
+                  savePomoState();
+              }
+          
+              private void resetPomo() {
+                  pomoRunning = false;
+                  pomoFocus = true;
+                  pomoDuration = pref.getInt("pomoFocusMin", 25) * 60 * 1000L;
+                  pomoElapsed = 0;
+                  updatePomoDisplay();
+                  savePomoState();
+              }
+          
+              private void finishOnePomo() {
+                  increasePomoCount();
+                  pomoFocus = false;
+                  pomoRunning = false;
+                  pomoDuration = pref.getInt("pomoRestMin", 5) * 60 * 1000L;
+                  pomoElapsed = 0;
+                  updatePomoDisplay();
+                  savePomoState();
+                  statusText.setText("已记录完成 1 个番茄");
+              }
+          
+              private long getPomoElapsed() {
+                  return pomoRunning ? Math.min(pomoDuration, pomoElapsed + SystemClock.elapsedRealtime() - pomoStartedAt) : pomoElapsed;
+              }
+          
+              private long getPomoRemaining() {
+                  return Math.max(0, pomoDuration - getPomoElapsed());
+              }
+          
+              private void updatePomoDisplay() {
+                  if (pomoDisplay == null) return;
+                  if (pomoRunning && getPomoRemaining() <= 0) {
+                      pomoElapsed = pomoDuration;
+                      buzz();
+                      if (pomoFocus) {
+                          increasePomoCount();
+                          pomoFocus = false;
+                          pomoDuration = pref.getInt("pomoRestMin", 5) * 60 * 1000L;
+                          pomoElapsed = 0;
+                          pomoRunning = true;
+                          pomoStartedAt = SystemClock.elapsedRealtime();
+                          statusText.setText("专注完成，开始休息吧");
+                      } else {
+                          boolean autoLoop = pref.getBoolean("pomoLoop", true);
+                          pomoFocus = true;
+                          pomoDuration = pref.getInt("pomoFocusMin", 25) * 60 * 1000L;
+                          pomoElapsed = 0;
+                          pomoRunning = autoLoop;
+                          if (autoLoop) pomoStartedAt = SystemClock.elapsedRealtime();
+                          statusText.setText(autoLoop ? "休息结束，已开始下一轮专注" : "休息结束，等待手动开始下一轮");
+                      }
+                      savePomoState();
+                  }
+                  pomoDisplay.setText(formatMinutes(getPomoRemaining()));
+                  pomoStateText.setText((pomoFocus ? "专注" : "休息") + (pomoRunning ? "中" : "已暂停/待开始"));
+                  pomoCountText.setText("今日完成 " + getTodayPomoCount() + " 个番茄");
+              }
+          
+              private void increasePomoCount() {
+                  String today = today();
+                  String savedDay = pref.getString("pomoDay", "");
+                  int count = today.equals(savedDay) ? pref.getInt("pomoCount", 0) : 0;
+                  pref.edit().putString("pomoDay", today).putInt("pomoCount", count + 1).apply();
+              }
+          
+              private int getTodayPomoCount() {
+                  String today = today();
+                  return today.equals(pref.getString("pomoDay", "")) ? pref.getInt("pomoCount", 0) : 0;
+              }
+          
+              private String today() {
+                  return new SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(new Date());
+              }
+          
+              private void restoreTimerState() {
+                  timerMode = pref.getString("timerMode", "stopwatch");
+                  stopwatchElapsed = pref.getLong("stopwatchElapsed", 0);
+                  stopwatchRunning = pref.getBoolean("stopwatchRunning", false);
+                  countdownDuration = pref.getLong("countdownDuration", 5 * 60 * 1000L);
+                  countdownElapsed = pref.getLong("countdownElapsed", 0);
+                  countdownRunning = pref.getBoolean("countdownRunning", false);
+                  long savedAt = pref.getLong("timerSavedAt", SystemClock.elapsedRealtime());
+                  long delta = Math.max(0, SystemClock.elapsedRealtime() - savedAt);
+                  if (stopwatchRunning) {
+                      stopwatchElapsed += delta;
+                      stopwatchStartedAt = SystemClock.elapsedRealtime();
+                  }
+                  if (countdownRunning) {
+                      countdownElapsed = Math.min(countdownDuration, countdownElapsed + delta);
+                      if (countdownElapsed >= countdownDuration) countdownRunning = false;
+                      countdownStartedAt = SystemClock.elapsedRealtime();
+                  }
+              }
+          
+              private void saveTimerState() {
+                  pref.edit()
+                          .putString("timerMode", timerMode)
+                          .putLong("stopwatchElapsed", getStopwatchElapsed())
+                          .putBoolean("stopwatchRunning", stopwatchRunning)
+                          .putLong("countdownDuration", countdownDuration)
+                          .putLong("countdownElapsed", getCountdownElapsed())
+                          .putBoolean("countdownRunning", countdownRunning)
+                          .putLong("timerSavedAt", SystemClock.elapsedRealtime())
+                          .apply();
+              }
+          
+              private void restorePomoState() {
+                  int focusMin = pref.getInt("pomoFocusMin", 25);
+                  int restMin = pref.getInt("pomoRestMin", 5);
+                  pomoFocus = pref.getBoolean("pomoFocus", true);
+                  pomoDuration = pref.getLong("pomoDuration", (pomoFocus ? focusMin : restMin) * 60 * 1000L);
+                  pomoElapsed = pref.getLong("pomoElapsed", 0);
+                  pomoRunning = pref.getBoolean("pomoRunning", false);
+                  long savedAt = pref.getLong("pomoSavedAt", SystemClock.elapsedRealtime());
+                  long delta = Math.max(0, SystemClock.elapsedRealtime() - savedAt);
+                  if (pomoRunning) {
+                      pomoElapsed = Math.min(pomoDuration, pomoElapsed + delta);
+                      if (pomoElapsed >= pomoDuration) pomoRunning = false;
+                      pomoStartedAt = SystemClock.elapsedRealtime();
+                  }
+              }
+          
+              private void savePomoState() {
+                  pref.edit()
+                          .putBoolean("pomoFocus", pomoFocus)
+                          .putLong("pomoDuration", pomoDuration)
+                          .putLong("pomoElapsed", getPomoElapsed())
+                          .putBoolean("pomoRunning", pomoRunning)
+                          .putLong("pomoSavedAt", SystemClock.elapsedRealtime())
+                          .apply();
+              }
+          
+              private String formatTenths(long ms) {
+                  long tenths = Math.max(0, ms) / 100;
+                  long tenth = tenths % 10;
+                  long totalSeconds = tenths / 10;
+                  long seconds = totalSeconds % 60;
+                  long minutes = totalSeconds / 60;
+                  return String.format(Locale.getDefault(), "%02d:%02d.%d", minutes, seconds, tenth);
+              }
+          
+              private String formatMinutes(long ms) {
+                  long totalSeconds = Math.max(0, ms + 999) / 1000;
+                  long seconds = totalSeconds % 60;
+                  long minutes = totalSeconds / 60;
+                  return String.format(Locale.getDefault(), "%02d:%02d", minutes, seconds);
+              }
+          
+          
+              private void sendAiMessage() {
+                  String value = aiInput.getText().toString().trim();
+                  if (value.isEmpty() || aiSending) return;
+                  if (pref.getString("aiApiKey", "").trim().isEmpty()) {
+                      statusText.setText("请先在 AI设置 里填写 API Key");
+                      showPage("aiSettings");
+                      return;
+                  }
+                  appendAiMessage("user", value);
+                  aiInput.setText("");
+                  hideKeyboard();
+                  callAi(false);
+              }
+          
+              private void testAiConnection() {
+                  if (pref.getString("aiApiKey", "").trim().isEmpty()) {
+                      statusText.setText("请先填写 API Key");
+                      showPage("aiSettings");
+                      return;
+                  }
+                  appendAiMessage("user", "请用一句话回复：连接测试成功。");
+                  showPage("ai");
+                  callAi(true);
+              }
+          
+              private void callAi(boolean testMode) {
+                  aiSending = true;
+                  updateAiSendingUi();
+                  statusText.setText(testMode ? "正在测试 AI 连接..." : "AI 正在思考...");
                   new Thread(() -> {
                       try {
-                          String reply = requestChatCompletion();
-                          mainHandler.post(() -> {
-                              appendMessage("assistant", reply);
-                              statusText.setText("回复完成");
-                              sending = false;
+                          String reply = requestAiCompletion();
+                          runOnUiThread(() -> {
+                              appendAiMessage("assistant", reply);
+                              statusText.setText("AI 回复完成");
+                              aiSending = false;
+                              updateAiSendingUi();
                           });
                       } catch (Exception e) {
-                          mainHandler.post(() -> {
-                              appendMessage("assistant", "请求失败：" + e.getMessage());
-                              statusText.setText("请求失败，请检查 API 地址、Key、模型名和网络");
-                              sending = false;
+                          runOnUiThread(() -> {
+                              appendAiMessage("assistant", "请求失败：" + shortError(e.getMessage()));
+                              statusText.setText("AI 请求失败，请检查 API 设置");
+                              aiSending = false;
+                              updateAiSendingUi();
                           });
                       }
                   }).start();
               }
           
-              private String requestChatCompletion() throws Exception {
-                  String apiUrl = pref.getString("apiUrl", "").trim();
-                  String apiKey = pref.getString("apiKey", "").trim();
-                  String model = pref.getString("model", "deepseek-chat").trim();
-                  String systemPrompt = pref.getString("systemPrompt", "").trim();
+              private void updateAiSendingUi() {
+                  if (aiSendButton == null) return;
+                  aiSendButton.setEnabled(!aiSending);
+                  aiSendButton.setText(aiSending ? "发送中..." : "发送");
+                  aiSendButton.setAlpha(aiSending ? 0.55f : 1f);
+              }
+          
+              private String requestAiCompletion() throws Exception {
+                  String apiUrl = pref.getString("aiApiUrl", "").trim();
+                  String apiKey = pref.getString("aiApiKey", "").trim();
+                  String model = pref.getString("aiModel", "openrouter/free").trim();
+                  String systemPrompt = pref.getString("aiSystemPrompt", "").trim();
                   if (apiUrl.isEmpty()) throw new Exception("API 地址为空");
                   if (apiKey.isEmpty()) throw new Exception("API Key 为空");
                   if (model.isEmpty()) throw new Exception("模型名为空");
@@ -371,9 +1208,9 @@ jobs:
                       sys.put("content", systemPrompt);
                       apiMessages.put(sys);
                   }
-                  int start = Math.max(0, messages.length() - 16);
-                  for (int i = start; i < messages.length(); i++) {
-                      apiMessages.put(messages.getJSONObject(i));
+                  int start = Math.max(0, aiMessages.length() - 16);
+                  for (int i = start; i < aiMessages.length(); i++) {
+                      apiMessages.put(aiMessages.getJSONObject(i));
                   }
                   body.put("messages", apiMessages);
                   body.put("temperature", 0.7);
@@ -407,83 +1244,204 @@ jobs:
                   BufferedReader br = new BufferedReader(new InputStreamReader(stream, StandardCharsets.UTF_8));
                   StringBuilder sb = new StringBuilder();
                   String line;
+                  boolean first = true;
                   while ((line = br.readLine()) != null) {
+                      if (!first) sb.append('\n');
                       sb.append(line);
+                      first = false;
                   }
                   return sb.toString();
               }
           
-              private void appendMessage(String role, String content) {
+              private void appendAiMessage(String role, String content) {
                   try {
                       JSONObject obj = new JSONObject();
                       obj.put("role", role);
                       obj.put("content", content);
-                      messages.put(obj);
-                      saveMessages();
-                      renderMessages();
-                  } catch (Exception ignored) {
-                  }
+                      aiMessages.put(obj);
+                      saveAiMessages();
+                      renderAiMessages();
+                  } catch (Exception ignored) {}
               }
           
-              private void renderMessages() {
-                  if (messageList == null) return;
-                  messageList.removeAllViews();
-                  for (int i = 0; i < messages.length(); i++) {
+              private void renderAiMessages() {
+                  if (aiMessageList == null) return;
+                  aiMessageList.removeAllViews();
+                  for (int i = 0; i < aiMessages.length(); i++) {
                       try {
-                          JSONObject msg = messages.getJSONObject(i);
-                          String role = msg.optString("role");
-                          String content = msg.optString("content");
-                          messageList.addView(messageBubble(role, content));
-                      } catch (Exception ignored) {
-                      }
+                          JSONObject msg = aiMessages.getJSONObject(i);
+                          aiMessageList.addView(aiBubble(msg.optString("role"), msg.optString("content")));
+                      } catch (Exception ignored) {}
                   }
-                  chatScroll.post(() -> chatScroll.fullScroll(View.FOCUS_DOWN));
               }
           
-              private TextView messageBubble(String role, String content) {
+              private View aiBubble(String role, String content) {
                   boolean user = "user".equals(role);
+                  LinearLayout wrap = new LinearLayout(this);
+                  wrap.setOrientation(LinearLayout.VERTICAL);
                   TextView tv = text((user ? "你：\n" : "助手：\n") + content, 15, Color.WHITE);
                   GradientDrawable bg = new GradientDrawable();
                   bg.setColor(user ? Color.rgb(14, 116, 144) : Color.rgb(30, 41, 59));
                   bg.setCornerRadius(20);
                   tv.setBackground(bg);
                   tv.setPadding(18, 14, 18, 14);
+                  wrap.addView(tv);
+                  Button copy = button(user ? "复制我的消息" : "复制 AI 回复");
+                  copy.setOnClickListener(v -> copyText(user ? "我的消息" : "AI 回复", content));
+                  wrap.addView(copy);
                   LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                           LinearLayout.LayoutParams.MATCH_PARENT,
                           LinearLayout.LayoutParams.WRAP_CONTENT
                   );
                   lp.setMargins(0, 8, 0, 8);
-                  tv.setLayoutParams(lp);
-                  return tv;
+                  wrap.setLayoutParams(lp);
+                  return wrap;
               }
           
-              private void saveSettings() {
+              private void saveAiSettings() {
                   pref.edit()
-                          .putString("apiUrl", apiUrlInput.getText().toString().trim())
-                          .putString("apiKey", apiKeyInput.getText().toString().trim())
-                          .putString("model", modelInput.getText().toString().trim())
-                          .putString("systemPrompt", systemPromptInput.getText().toString().trim())
+                          .putString("aiApiUrl", apiUrlInput.getText().toString().trim())
+                          .putString("aiApiKey", apiKeyInput.getText().toString().trim())
+                          .putString("aiModel", modelInput.getText().toString().trim())
+                          .putString("aiSystemPrompt", systemPromptInput.getText().toString().trim())
                           .apply();
               }
           
-              private void loadMessages() {
+              private void fillDefaultAiSettings() {
+                  apiUrlInput.setText("https://openrouter.ai/api/v1/chat/completions");
+                  modelInput.setText("openrouter/free");
+                  if (systemPromptInput.getText().toString().trim().isEmpty()) {
+                      systemPromptInput.setText("你是一个耐心、有逻辑、说中文的智能助手。回答要清晰、实用、不过度啰嗦。");
+                  }
+                  statusText.setText("已填入 OpenRouter 免费模型默认配置");
+              }
+          
+              private void loadAiMessages() {
                   try {
-                      messages = new JSONArray(pref.getString("messages", "[]"));
+                      aiMessages = new JSONArray(pref.getString("aiMessages", "[]"));
                   } catch (Exception e) {
-                      messages = new JSONArray();
+                      aiMessages = new JSONArray();
                   }
               }
           
-              private void saveMessages() {
-                  pref.edit().putString("messages", messages.toString()).apply();
+              private void saveAiMessages() {
+                  pref.edit().putString("aiMessages", aiMessages.toString()).apply();
               }
           
-              private void hideKeyboard() {
+              private String shortError(String value) {
+                  if (value == null) return "未知错误";
+                  String cleaned = value.replace("\n", " ").trim();
+                  if (cleaned.length() > 500) return cleaned.substring(0, 500) + "...";
+                  return cleaned;
+              }
+          
+              private void copyText(String label, String value) {
+                  ClipboardManager manager = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+                  if (manager != null) {
+                      manager.setPrimaryClip(ClipData.newPlainText(label, value));
+                      statusText.setText("已复制：" + label);
+                      toast("已复制");
+                  }
+              }
+          
+              private void openUrl(String url) {
                   try {
-                      InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
-                      imm.hideSoftInputFromWindow(input.getWindowToken(), 0);
-                  } catch (Exception ignored) {
+                      startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+                  } catch (Exception e) {
+                      toast("打不开这个网址");
                   }
+              }
+          
+              private void ensureDefaults() {
+                  if (!pref.getBoolean("defaultsReady", false)) {
+                      JSONArray texts = new JSONArray();
+                      addDefaultText(texts, "GitHub Actions 文件名", ".github/workflows/build-apk.yml");
+                      addDefaultText(texts, "OpenRouter API 地址", "https://openrouter.ai/api/v1/chat/completions");
+                      addDefaultText(texts, "OpenRouter 免费模型", "openrouter/free");
+                      addDefaultText(texts, "提交信息：添加 APK 打包流程", "添加安卓APK打包流程");
+                      addDefaultText(texts, "提交信息：升级版本", "升级版本");
+                      JSONArray links = new JSONArray();
+                      addDefaultLink(links, "GitHub", "https://github.com");
+                      addDefaultLink(links, "OpenRouter", "https://openrouter.ai");
+                      addDefaultLink(links, "OpenRouter Keys", "https://openrouter.ai/settings/keys");
+                      addDefaultLink(links, "DeepSeek API", "https://platform.deepseek.com");
+                      pref.edit()
+                              .putString("texts", texts.toString())
+                              .putString("links", links.toString())
+                              .putBoolean("defaultsReady", true)
+                              .putInt("pomoFocusMin", 25)
+                              .putInt("pomoRestMin", 5)
+                              .apply();
+                  }
+              }
+          
+              private void addDefaultText(JSONArray array, String title, String content) {
+                  try {
+                      JSONObject obj = new JSONObject();
+                      obj.put("title", title);
+                      obj.put("content", content);
+                      array.put(obj);
+                  } catch (Exception ignored) {}
+              }
+          
+              private void addDefaultLink(JSONArray array, String title, String url) {
+                  try {
+                      JSONObject obj = new JSONObject();
+                      obj.put("title", title);
+                      obj.put("url", url);
+                      array.put(obj);
+                  } catch (Exception ignored) {}
+              }
+          
+              private JSONArray loadArray(String key) {
+                  try {
+                      return new JSONArray(pref.getString(key, "[]"));
+                  } catch (Exception e) {
+                      return new JSONArray();
+                  }
+              }
+          
+              private void saveArray(String key, JSONArray array) {
+                  pref.edit().putString(key, array.toString()).apply();
+              }
+          
+              private void removeItem(String key, int index) {
+                  JSONArray source = loadArray(key);
+                  JSONArray result = new JSONArray();
+                  for (int i = 0; i < source.length(); i++) {
+                      if (i == index) continue;
+                      try {
+                          result.put(source.getJSONObject(i));
+                      } catch (Exception ignored) {}
+                  }
+                  saveArray(key, result);
+              }
+          
+              private String preview(String value) {
+                  String cleaned = value.trim();
+                  if (cleaned.length() <= 120) return cleaned;
+                  return cleaned.substring(0, 120) + "...";
+              }
+          
+              private void showPage(String pageName) {
+                  homePage.setVisibility("home".equals(pageName) ? View.VISIBLE : View.GONE);
+                  splitPage.setVisibility("split".equals(pageName) ? View.VISIBLE : View.GONE);
+                  textPage.setVisibility("text".equals(pageName) ? View.VISIBLE : View.GONE);
+                  linkPage.setVisibility("link".equals(pageName) ? View.VISIBLE : View.GONE);
+                  timerPage.setVisibility("timer".equals(pageName) ? View.VISIBLE : View.GONE);
+                  pomoPage.setVisibility("pomo".equals(pageName) ? View.VISIBLE : View.GONE);
+                  aiPage.setVisibility("ai".equals(pageName) ? View.VISIBLE : View.GONE);
+                  aiSettingsPage.setVisibility("aiSettings".equals(pageName) ? View.VISIBLE : View.GONE);
+                  backupPage.setVisibility("backup".equals(pageName) ? View.VISIBLE : View.GONE);
+                  homeTab.setAlpha("home".equals(pageName) ? 1f : 0.55f);
+                  splitTab.setAlpha("split".equals(pageName) ? 1f : 0.55f);
+                  textTab.setAlpha("text".equals(pageName) ? 1f : 0.55f);
+                  linkTab.setAlpha("link".equals(pageName) ? 1f : 0.55f);
+                  timerTab.setAlpha("timer".equals(pageName) ? 1f : 0.55f);
+                  pomoTab.setAlpha("pomo".equals(pageName) ? 1f : 0.55f);
+                  aiTab.setAlpha("ai".equals(pageName) ? 1f : 0.55f);
+                  aiSettingsTab.setAlpha("aiSettings".equals(pageName) ? 1f : 0.55f);
+                  backupTab.setAlpha("backup".equals(pageName) ? 1f : 0.55f);
               }
           
               private TextView text(String value, int sp, int color) {
@@ -516,7 +1474,7 @@ jobs:
               private Button button(String value) {
                   Button b = new Button(this);
                   b.setText(value);
-                  b.setTextSize(16);
+                  b.setTextSize(14);
                   b.setAllCaps(false);
                   b.setTextColor(Color.WHITE);
                   GradientDrawable bg = new GradientDrawable(
@@ -525,7 +1483,7 @@ jobs:
                   );
                   bg.setCornerRadius(22);
                   b.setBackground(bg);
-                  b.setPadding(8, 8, 8, 8);
+                  b.setPadding(6, 8, 6, 8);
                   return b;
               }
           
@@ -541,7 +1499,33 @@ jobs:
                   bg.setCornerRadius(18);
                   e.setBackground(bg);
                   e.setPadding(16, 12, 16, 12);
+                  e.setOnFocusChangeListener((view, hasFocus) -> {
+                      if (hasFocus) {
+                          view.postDelayed(() -> view.requestRectangleOnScreen(
+                                  new android.graphics.Rect(0, 0, view.getWidth(), view.getHeight() + 240),
+                                  true
+                          ), 250);
+                      }
+                  });
                   return e;
+              }
+          
+              private LinearLayout card() {
+                  LinearLayout card = new LinearLayout(this);
+                  card.setOrientation(LinearLayout.VERTICAL);
+                  card.setPadding(16, 14, 16, 14);
+                  GradientDrawable bg = new GradientDrawable();
+                  bg.setColor(Color.rgb(15, 23, 42));
+                  bg.setStroke(2, Color.rgb(51, 65, 85));
+                  bg.setCornerRadius(18);
+                  card.setBackground(bg);
+                  LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                          LinearLayout.LayoutParams.MATCH_PARENT,
+                          LinearLayout.LayoutParams.WRAP_CONTENT
+                  );
+                  lp.setMargins(0, 10, 0, 10);
+                  card.setLayoutParams(lp);
+                  return card;
               }
           
               private LinearLayout labelWrap(String label, View child) {
@@ -569,8 +1553,35 @@ jobs:
               private LinearLayout.LayoutParams weight() {
                   return new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1);
               }
+          
+              private int parseInt(String value, int fallback) {
+                  try {
+                      return Integer.parseInt(value.trim());
+                  } catch (Exception e) {
+                      return fallback;
+                  }
+              }
+          
+              private void hideKeyboard() {
+                  try {
+                      InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+                      View view = getCurrentFocus();
+                      if (imm != null && view != null) imm.hideSoftInputFromWindow(view.getWindowToken(), 0);
+                  } catch (Exception ignored) {}
+              }
+          
+              private void buzz() {
+                  try {
+                      Vibrator vibrator = (Vibrator) getSystemService(VIBRATOR_SERVICE);
+                      if (vibrator != null) vibrator.vibrate(600);
+                  } catch (Exception ignored) {}
+              }
+          
+              private void toast(String value) {
+                  Toast.makeText(this, value, Toast.LENGTH_SHORT).show();
+              }
           }
-          EOF_app_src_main_java_com_trae_chatagent_MainActivity_java
+          EOF_app_src_main_java_com_trae_phonehelper_MainActivity_java
 
       - name: 安装 Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -588,5 +1599,5 @@ jobs:
       - name: 上传 APK
         uses: actions/upload-artifact@v4
         with:
-          name: chat-agent-native-apk
+          name: phone-helper-toolbox-apk
           path: app/build/outputs/apk/debug/app-debug.apk
